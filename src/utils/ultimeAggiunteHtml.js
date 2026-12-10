@@ -1,4 +1,4 @@
-const {escapeHTML}=require('express-mysql-cloudinary-kit');
+const {escapeHTML}=require('express-pg-cloudinary-kit');
 
 //costruisco card per ultime aggiunte
 function costruisciUltimeAggiunte(aggiunte){

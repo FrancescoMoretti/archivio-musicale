@@ -28,7 +28,7 @@ Il server applicativo è ospitato su **Render** (Francoforte, UE); i dati testua
 - JWT (`jsonwebtoken`) per l'autenticazione via cookie `httpOnly`
 - `bcryptjs` per verifica delle password in fase di login
 - `dotenv` per la configurazione
-- Moduli comuni (pool MySQL su Aiven, config Cloudinary/multer, validazione escaping HTML, hashing delle password in fase di salvataggio, rate limiting e slider di immagini) sono estratti dalla libreria: ['express-mysql-cloudinary-kit'](https://github.com/FrancescoMoretti/express-mysql-cloudinary-kit)
+- Moduli comuni (pool MySQL su Aiven, config Cloudinary/multer, validazione escaping HTML, hashing delle password in fase di salvataggio, rate limiting e slider di immagini) sono estratti dalla libreria: ['express-pg-cloudinary-kit'](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit)
 
 **Frontend**
 - HTML, CSS, JavaScript vanilla
@@ -112,7 +112,7 @@ flowchart LR
 ├── private/                            # area riservata editor
 └── admin/                              # area riservata admin/superadmin
 ```
-> Validazione, hashing, keepalive del DB, gestione errori upload, rate limiting, escaping HTML lato client, slider immagini, error handler generico, gestore 404, gestore del favicon e gestore del filtro per barre di ricerca sono forniti da [`express-mysql-cloudinary-kit`](https://github.com/FrancescoMoretti/express-mysql-cloudinary-kit), installata come dipendenza.
+> Validazione, hashing, keepalive del DB, gestione errori upload, rate limiting, escaping HTML lato client, slider immagini, error handler generico, gestore 404, gestore del favicon e gestore del filtro per barre di ricerca sono forniti da [`express-pg-cloudinary-kit`](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit), installata come dipendenza.
 
 ## Ruoli e permessi
 

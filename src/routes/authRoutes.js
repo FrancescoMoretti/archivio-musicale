@@ -5,7 +5,7 @@ const jwt=require('jsonwebtoken');
 const bcrypt=require('bcryptjs');
 const pool=require('../config/db');
 const {autenticaToken}=require('../middleware/auth');
-const {createLoginLimiter}=require('express-mysql-cloudinary-kit');
+const {createLoginLimiter}=require('express-pg-cloudinary-kit');
 const loginLimiter=createLoginLimiter();
 
 //rotta segreta per gestire login
@@ -51,9 +51,9 @@ router.post("/api/login", loginLimiter, async (req, res)=>{
             message: "Email o password mancanti."
         });//400: richiesta mal formata
     }
-    const query="SELECT id, password, nome, ruolo, psw_cambiata, tentativi_falliti, bloccato_fino, blocchi_consecutivi FROM utenti WHERE email=? AND (ruolo='superadmin' OR ruolo='admin' OR ruolo='editor')";//unici ruoli definiti: superadmin, admin, editor
+    const query="SELECT id, password, nome, ruolo, psw_cambiata, tentativi_falliti, bloccato_fino, blocchi_consecutivi FROM utenti WHERE email=$1 AND (ruolo='superadmin' OR ruolo='admin' OR ruolo='editor')";//unici ruoli definiti: superadmin, admin, editor
     try{
-        const [rows]=await pool.query(query, [email]);
+        const {rows}=await pool.query(query, [email]);
         //se l'utente non esiste
         if(rows.length===0){
             //confronto "fantasma" per non dare indizi sulla mail registrata o no
@@ -86,7 +86,7 @@ router.post("/api/login", loginLimiter, async (req, res)=>{
                 const minutiBlocco=Math.min(15*Math.pow(4, blocchi_consecutivi-1), 24*60);//15 minuti, 1h, 4h... tetto massimo a 24h
                 bloccoFino=new Date(Date.now()+minutiBlocco*60*1000);
             }
-            await pool.query("UPDATE utenti SET tentativi_falliti=?, bloccato_fino=?, blocchi_consecutivi=? WHERE id=?", [tentativi, bloccoFino, blocchi_consecutivi, user.id]);
+            await pool.query("UPDATE utenti SET tentativi_falliti=$1, bloccato_fino=$2, blocchi_consecutivi=$3 WHERE id=$4", [tentativi, bloccoFino, blocchi_consecutivi, user.id]);
             return res.status(401).json({
                 success: false,
                 message: "Credenziali non valide."
@@ -94,7 +94,7 @@ router.post("/api/login", loginLimiter, async (req, res)=>{
         }
         //se corrisponde
         //elimino tentativi di login falliti e blocchi consecutivi
-        await pool.query("UPDATE utenti SET tentativi_falliti=0, bloccato_fino=NULL, blocchi_consecutivi=0 WHERE id=?", [user.id]);
+        await pool.query("UPDATE utenti SET tentativi_falliti=0, bloccato_fino=NULL, blocchi_consecutivi=0 WHERE id=$1", [user.id]);
         //definizione del payload con i campi della tabella
         const payload={
             id: user.id,

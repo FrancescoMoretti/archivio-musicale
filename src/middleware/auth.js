@@ -31,8 +31,7 @@ const autenticaToken=(req, res, next)=>{
         if(!payload.pswCambiata && req.path.startsWith('/api/') && !percorsiConsentiti.includes(req.path)){
             return res.status(403).json({
                 success: false,
-                message: "È necessario cambiare la password prima di continuare.",
-                pswCambiataRchiesta: true
+                message: "È necessario cambiare la password prima di continuare."
             });
         }
         next();//procedo al prossimo passaggio

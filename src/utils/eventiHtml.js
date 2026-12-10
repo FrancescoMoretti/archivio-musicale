@@ -1,4 +1,4 @@
-const {escapeHTML}=require('express-mysql-cloudinary-kit');
+const {escapeHTML}=require('express-pg-cloudinary-kit');
 
 //costruisco l'html degli articoli sugli eventi
 function costruisciArticoliEventi(eventi, mostraCodice){

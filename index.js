@@ -5,7 +5,7 @@ const cookieParser=require('cookie-parser');
 const helmet=require('helmet');
 
 const pool=require('./src/config/db');
-const {keepAlive, errorHandler, createNotFoundHandler, createFaviconHandler}=require('express-mysql-cloudinary-kit');
+const {keepAlive, errorHandler, createNotFoundHandler, createFaviconHandler}=require('express-pg-cloudinary-kit');
 keepAlive(pool);//funzione di keepalive per non far andare il db (Aiven) in timeout
 const {autenticaToken, autorizzaRuoli}=require('./src/middleware/auth');
 
@@ -66,7 +66,7 @@ app.use(express.static('public'));
 
 //includo libreria per script frontend
 app.use('/lib', express.static(
-  path.join(path.dirname(require.resolve('express-mysql-cloudinary-kit/package.json')), 'client')
+  path.join(path.dirname(require.resolve('express-pg-cloudinary-kit/package.json')), 'client')
 ));
 
 //favicon

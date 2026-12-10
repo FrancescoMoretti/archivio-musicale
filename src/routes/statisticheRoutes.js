@@ -2,13 +2,13 @@ const express=require('express');
 const router=express.Router();
 const pool=require('../config/db');
 const {autenticaToken, autorizzaRuoli}=require('../middleware/auth');
-const {createPublicLimiter}=require('express-mysql-cloudinary-kit');
+const {createPublicLimiter}=require('express-pg-cloudinary-kit');
 const publicLimiter=createPublicLimiter();
 
 //endpoint per conteggio reperti
 router.get("/api/conta-reperti", publicLimiter, async (req, res)=>{
     try{
-        const [risultato]=await pool.query("SELECT (SELECT COUNT(*) FROM edizioni) + (SELECT COUNT(*) FROM stampe) AS somma_reperti");
+        const {rows: risultato}=await pool.query("SELECT (SELECT COUNT(*)::int FROM edizioni) + (SELECT COUNT(*)::int FROM stampe) AS somma_reperti");
         if(risultato[0].somma_reperti<=0){
             return res.status(404).json({
                 success: false,
@@ -44,10 +44,10 @@ router.get("/api/monitor-contenuti", autenticaToken, autorizzaRuoli('superadmin'
         UNION ALL
         SELECT collocazione, autore, titolo, created_at, created_by, updated_at, updated_by FROM stampe
     ) AS r LEFT JOIN utenti c ON r.created_by=c.id LEFT JOIN utenti m ON r.updated_by=m.id
-    WHERE r.collocazione LIKE ? OR r.titolo LIKE ? OR r.autore LIKE ? OR c.email LIKE ? OR m.email LIKE ?
+    WHERE r.collocazione ILIKE $1 OR r.titolo ILIKE $1 OR r.autore ILIKE $1 OR c.email ILIKE $1 OR m.email ILIKE $1
     ORDER BY r.updated_at DESC`;
     try{
-        const [rows]=await pool.query(query, [filtroLike, filtroLike, filtroLike, filtroLike, filtroLike]);
+        const {rows}=await pool.query(query, [filtroLike]);
         if(rows.length===0){
             return res.status(404).json({
                 success: false,
@@ -83,8 +83,8 @@ router.get("/sitemap.xml", async (req, res)=>{
         const queryEdizioni="SELECT collocazione, updated_at FROM edizioni";
         const queryStampe="SELECT collocazione, updated_at FROM stampe";
         //esecuzione query
-        const [edizioni]=await pool.query(queryEdizioni);
-        const [stampe]=await pool.query(queryStampe);
+        const {rows: edizioni}=await pool.query(queryEdizioni);
+        const {rows: stampe}=await pool.query(queryStampe);
         //intestazione sitemap
         let xml='<?xml version="1.0" encoding="UTF-8"?>\n';
         xml+='<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';

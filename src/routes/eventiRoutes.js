@@ -5,7 +5,7 @@ const path=require('path');
 const pool=require('../config/db');
 const {cloudinary, upload, uploadToCloudinary}=require('../config/cloudinary');
 const {autenticaToken, autorizzaRuoli, autenticaTokenMorbido}=require('../middleware/auth');
-const {validaUrl, validaUrlSocial, gestioneErroriUpload, createPublicLimiter}=require('express-mysql-cloudinary-kit');
+const {validaUrl, validaUrlSocial, gestioneErroriUpload, createPublicLimiter}=require('express-pg-cloudinary-kit');
 const {costruisciArticoliEventi}=require('../utils/eventiHtml');
 const publicLimiter=createPublicLimiter();
 
@@ -13,17 +13,17 @@ const publicLimiter=createPublicLimiter();
 router.get('/eventi.html', publicLimiter, autenticaTokenMorbido('superadmin', 'admin', 'editor'), async (req, res, next)=>{
     const numeroEventi=4;//eventi mostrati di default in eventi.html
     //preparazione query
-    let campiSelect="id, link_evento, link_facebook, link_instagram, titolo, descrizione, DATE_FORMAT(data_inizio, '%d/%m/%Y') AS data_inizio, DATE_FORMAT(data_fine, '%d/%m/%Y') AS data_fine";
+    let campiSelect="id, link_evento, link_facebook, link_instagram, titolo, descrizione, TO_CHAR(data_inizio, 'DD/MM/YYYY') AS data_inizio, TO_CHAR(data_fine, 'DD/MM/YYYY') AS data_fine";
     let mostraCodice=false;
     //se l'utente è addetto => recupero anche il codice
     if(req.addetto){
         campiSelect+=", codice";
         mostraCodice=true;
     }
-    const queryEventi=`SELECT ${campiSelect} FROM eventi ORDER BY eventi.data_inizio DESC LIMIT ?`;
-    const queryImmagini="SELECT evento_id, url_immagine FROM immagini_eventi WHERE evento_id IN (?) ORDER BY id ASC";
+    const queryEventi=`SELECT ${campiSelect} FROM eventi ORDER BY eventi.data_inizio DESC LIMIT $1`;
+    const queryImmagini="SELECT evento_id, url_immagine FROM immagini_eventi WHERE evento_id=ANY($1) ORDER BY id ASC";
     try{
-        const [eventi]=await pool.query(queryEventi, [numeroEventi]);
+        const {rows:eventi}=await pool.query(queryEventi, [numeroEventi]);
         //nessun evento trovato
         if(eventi.length===0){
             return next();
@@ -33,7 +33,7 @@ router.get('/eventi.html', publicLimiter, autenticaTokenMorbido('superadmin', 'a
         eventi.forEach(evento=>{
             ids.push(evento.id);
         });
-        const [immagini]=await pool.query(queryImmagini, [ids]);
+        const {rows:immagini}=await pool.query(queryImmagini, [ids]);
         //associo le immagini ai rispettivi eventi
         eventi.forEach(evento=>{
             evento.immagini=[];
@@ -122,29 +122,29 @@ router.post("/api/evento", autenticaToken, autorizzaRuoli('superadmin', 'admin',
     }
     let publicIds=[];//id pubblici delle immagini caricate su cloudinary
     //preparazione query
-    const queryEvento=`INSERT INTO eventi(codice, link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-    const queryImmagine=`INSERT INTO immagini_eventi(evento_id, url_immagine) VALUES (?, ?)`;
-    const connection=await pool.getConnection();
+    const queryEvento=`INSERT INTO eventi(codice, link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`;
+    const queryImmagine=`INSERT INTO immagini_eventi(evento_id, url_immagine) VALUES ($1, $2)`;
+    const connection=await pool.connect();
     try{
-        await connection.beginTransaction();
-        const [result]=await connection.execute(queryEvento, [codice, link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine, userId]);
-        const eventoId=result.insertId;//id dell'evento inserito
+        await connection.query('BEGIN');
+        const result=await connection.query(queryEvento, [codice, link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine, userId]);
+        const eventoId=result.rows[0].id;//id dell'evento inserito
         //caricamento delle immagini su cloudinary
         if(files && files.length>0){
             for(let i=0; i<files.length; i++){
                 const file=files[i];
                 const {imageUrl, publicId}=await uploadToCloudinary(file.buffer, "eventi");
                 publicIds.push(publicId);
-                await connection.execute(queryImmagine, [eventoId, imageUrl, i+1]);
+                await connection.query(queryImmagine, [eventoId, imageUrl]);
             }
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         return res.status(201).json({
             success: true,
             message: "Evento salvato con successo!"
         });
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         try{
             if(publicIds.length>0){
                 for(let i=0; i<publicIds.length; i++){
@@ -156,7 +156,7 @@ router.post("/api/evento", autenticaToken, autorizzaRuoli('superadmin', 'admin',
             console.error("Errore durante la pulizia di Cloudinary: ", cloudinaryErr);
         }
         console.error("Errore nell'endpoint POST evento: ", err);
-        if(err.code==='ER_DUP_ENTRY'){
+        if(err.code==='23505'){//23505: entry duplicata
             return res.status(400).json({
                 success: false,
                 message: "Errore: il codice è già esistente."
@@ -182,8 +182,11 @@ router.delete("/api/evento/:codice", autenticaToken, autorizzaRuoli('superadmin'
             message: "Codice non valido."
         });
     }
+    //preparazione query
+    const queryImmagini="SELECT i.url_immagine FROM immagini_eventi i JOIN eventi e ON i.evento_id=e.id WHERE e.codice=$1";
+    const queryEventi="DELETE FROM eventi WHERE codice=$1";
     try{
-        const [immagini]=await pool.query("SELECT i.url_immagine FROM immagini_eventi i JOIN eventi e ON i.evento_id=e.id WHERE e.codice=?", [codice]);
+        const {rows:immagini}=await pool.query(queryImmagini, [codice]);
         if(immagini.length>0){
             const publicIds=immagini.map(img=>{
                 //estraggo il public_id dall'url dell'immagine
@@ -194,9 +197,9 @@ router.delete("/api/evento/:codice", autenticaToken, autorizzaRuoli('superadmin'
             await cloudinary.api.delete_resources(publicIds);
         }
         //cancello il contenuto dal DB
-        const [result]=await pool.query("DELETE FROM eventi WHERE codice=?", [codice]);
+        const result=await pool.query(queryEventi, [codice]);
         //le immagini si cancellano a cascata
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Evento non presente nel database."
@@ -222,18 +225,18 @@ router.get("/api/eventi", publicLimiter, autenticaTokenMorbido('superadmin', 'ad
     const limite=parseInt(limit, 10) || 5;//converto in intero base 10, oppure assegno 5
     const inizio=parseInt(offset, 10) || 0;//converto in intero base 10, oppure assegno 0
     //preparazione query
-    let campiSelect="id, link_evento, link_facebook, link_instagram, titolo, descrizione, DATE_FORMAT(data_inizio, '%d/%m/%Y') AS data_inizio, DATE_FORMAT(data_fine, '%d/%m/%Y') AS data_fine";
+    let campiSelect="id, link_evento, link_facebook, link_instagram, titolo, descrizione, TO_CHAR(data_inizio, 'DD/MM/YYYY') AS data_inizio, TO_CHAR(data_fine, 'DD/MM/YYYY') AS data_fine";
     //se l'utente è addetto => recupero anche il codice
     if(req.addetto){
         campiSelect+=", codice";
     }
     //query per prendere gli eventi da mostrare
-    const queryEventi=`SELECT ${campiSelect} FROM eventi ORDER BY eventi.data_inizio DESC LIMIT ? OFFSET ?`;
+    const queryEventi=`SELECT ${campiSelect} FROM eventi ORDER BY eventi.data_inizio DESC LIMIT $1 OFFSET $2`;
     //query per sapere se ci sono altri eventi
-    const queryCount="SELECT COUNT(*) AS totale FROM eventi";
-    const connection=await pool.getConnection();//uso connection perché devo fare 3 query
+    const queryCount="SELECT COUNT(*)::int AS totale FROM eventi";
+    const connection=await pool.connect();//uso connection perché devo fare 3 query
     try{
-        const [eventi]=await connection.query(queryEventi, [limite, inizio]);
+        const {rows:eventi}=await connection.query(queryEventi, [limite, inizio]);
         if(eventi.length===0){
             return res.status(404).json({
                 success: false,
@@ -242,8 +245,8 @@ router.get("/api/eventi", publicLimiter, autenticaTokenMorbido('superadmin', 'ad
         }
         const eventiIds=eventi.map(evento=>evento.id);//costruisco array con id degli eventi
         //query per estrarre le immagini degli eventi da mostarre
-        const queryImmagini=`SELECT evento_id, url_immagine FROM immagini_eventi WHERE evento_id IN (${eventiIds.map(()=>'?').join(',')}) ORDER BY id ASC`;
-        const [immagini]=await connection.execute(queryImmagini, eventiIds);
+        const queryImmagini=`SELECT evento_id, url_immagine FROM immagini_eventi WHERE evento_id=ANY($1) ORDER BY id ASC`;
+        const {rows:immagini}=await connection.query(queryImmagini, [eventiIds]);
         //associo immagini al rispettivo evento
         const eventiDaMostrare=eventi.map(evento=>{
             return {
@@ -259,7 +262,7 @@ router.get("/api/eventi", publicLimiter, autenticaTokenMorbido('superadmin', 'ad
                 immagini: immagini.filter(img=>img.evento_id===evento.id).map(img=>img.url_immagine)
             };
         });
-        const [[{totale}]]=await connection.execute(queryCount);
+        const {rows:[{totale}]}=await connection.query(queryCount);
         const altri=inizio+eventi.length<totale;//true=>ce ne sono altri; false=>sono finiti
         return res.json({
             success: true,
@@ -287,8 +290,10 @@ router.get("/api/evento/:codice", autenticaToken, autorizzaRuoli('superadmin', '
             message: "Codice non valido."
         });
     }
+    //preparazione query
+    const queryContenuti="SELECT id, codice, link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine FROM eventi WHERE codice=$1";
     try{
-        const [rows]=await pool.query("SELECT id, codice, link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine FROM eventi WHERE codice=?", [codice]);
+        const {rows}=await pool.query(queryContenuti, [codice]);
         if(rows.length===0){
             return res.status(404).json({
                 success: false,
@@ -366,10 +371,10 @@ router.put("/api/evento/:codice", autenticaToken, autorizzaRuoli('superadmin', '
             message: "La data di fine è antecedente alla data di inizio."
         });
     }
-    const query="UPDATE eventi SET link_evento=?, link_facebook=?, link_instagram=?, titolo=?, descrizione=?, data_inizio=?, data_fine=?, updated_by=? WHERE codice=?";
+    const query="UPDATE eventi SET link_evento=$1, link_facebook=$2, link_instagram=$3, titolo=$4, descrizione=$5, data_inizio=$6, data_fine=$7, updated_by=$8 WHERE codice=$9";
     try{
-        const [result]=await pool.query(query, [link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine, userId, codice]);
-        if(result.affectedRows===0){
+        const result=await pool.query(query, [link_evento, link_facebook, link_instagram, titolo, descrizione, data_inizio, data_fine, userId, codice]);
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Evento non trovato."
@@ -400,10 +405,10 @@ router.get("/api/evento/:codice/immagini", autenticaToken, autorizzaRuoli('super
         });
     }
     //preparazione query
-    const queryEvento="SELECT id FROM eventi WHERE codice=?";
-    const queryImmagini="SELECT id, url_immagine FROM immagini_eventi WHERE evento_id=? ORDER BY id";
+    const queryEvento="SELECT id FROM eventi WHERE codice=$1";
+    const queryImmagini="SELECT id, url_immagine FROM immagini_eventi WHERE evento_id=$1 ORDER BY id";
     try{
-        const [resultEvento]=await pool.query(queryEvento, [codice]);
+        const {rows:resultEvento}=await pool.query(queryEvento, [codice]);
         //evento non trovato
         if(resultEvento.length===0){
             return res.status(404).json({
@@ -413,7 +418,7 @@ router.get("/api/evento/:codice/immagini", autenticaToken, autorizzaRuoli('super
         }
         //evento trovato
         const id=resultEvento[0].id;//estraggo l'id dell'evento
-        const [resultImmagini]=await pool.query(queryImmagini, [id]);
+        const {rows:resultImmagini}=await pool.query(queryImmagini, [id]);
         //immagini trovate (vale anche se sono 0)
         return res.json({
             success: true,
@@ -447,12 +452,12 @@ router.post("/api/evento/:codice/immagine", autenticaToken, autorizzaRuoli('supe
         });//400: bad request
     }
     //preparazione query
-    const queryEvento="SELECT id FROM eventi WHERE codice=?";
-    const queryContaImmagini="SELECT COUNT(*) AS numero_immagini FROM immagini_eventi WHERE evento_id=?";
-    const queryImmagini="INSERT INTO immagini_eventi (evento_id, url_immagine) VALUES(?, ?)";
+    const queryEvento="SELECT id FROM eventi WHERE codice=$1";
+    const queryContaImmagini="SELECT COUNT(*)::int AS numero_immagini FROM immagini_eventi WHERE evento_id=$1";
+    const queryImmagini="INSERT INTO immagini_eventi (evento_id, url_immagine) VALUES($1, $2)";
     let id=null;
     try{
-        const [resultEvento]=await pool.query(queryEvento, [codice]);
+        const {rows:resultEvento}=await pool.query(queryEvento, [codice]);
         //evento non trovato
         if(resultEvento.length===0){
             return res.status(404).json({
@@ -462,7 +467,7 @@ router.post("/api/evento/:codice/immagine", autenticaToken, autorizzaRuoli('supe
         }
         //evento trovato
         id=resultEvento[0].id;//estraggo l'id dell'evento
-        const [resultContaImmagini]=await pool.query(queryContaImmagini, [id]);
+        const {rows:resultContaImmagini}=await pool.query(queryContaImmagini, [id]);
         if(resultContaImmagini[0].numero_immagini+files.length>2){
             //troppe immagini
             return res.status(400).json({
@@ -508,25 +513,25 @@ router.post("/api/evento/:codice/immagine", autenticaToken, autorizzaRuoli('supe
         }
     }
     //se ho più immagini => uso connection
-    const connection=await pool.getConnection();
+    const connection=await pool.connect();
     let publicIds=[];//id pubblici delle immagini caricate su cloudinary
     try{
-        await connection.beginTransaction();
+        await connection.query('BEGIN');
         //caricamento delle immagini su cloudinary
         for(let i=0; i<files.length; i++){
             const file=files[i];
             const {imageUrl, publicId}=await uploadToCloudinary(file.buffer, "eventi");
             publicIds.push(publicId);
             //query inserimento immagine
-            await connection.execute(queryImmagini, [id, imageUrl]);
+            await connection.query(queryImmagini, [id, imageUrl]);
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         return res.json({
             success: true,
             message: "Immagini inserite con successo!"
         });
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         try{
             if(publicIds.length>0){
                 for(let i=0; i<publicIds.length; i++){
@@ -564,12 +569,12 @@ router.delete("/api/evento/:codice/immagine/:id", autenticaToken, autorizzaRuoli
         });//400: bad request
     }
     //preparazione query
-    const queryEvento="SELECT id FROM eventi WHERE codice=?";
+    const queryEvento="SELECT id FROM eventi WHERE codice=$1";
     let idEvento=null;
-    const queryImmagine="SELECT url_immagine FROM immagini_eventi WHERE id=? AND evento_id=?";
-    const queryCancellazione="DELETE FROM immagini_eventi WHERE id=?";
+    const queryImmagine="SELECT url_immagine FROM immagini_eventi WHERE id=$1 AND evento_id=$2";
+    const queryCancellazione="DELETE FROM immagini_eventi WHERE id=$1";
     try{
-        const [resultEvento]=await pool.query(queryEvento, [codice]);
+        const {rows:resultEvento}=await pool.query(queryEvento, [codice]);
         //evento non trovato
         if(resultEvento.length===0){
             return res.status(404).json({
@@ -587,7 +592,7 @@ router.delete("/api/evento/:codice/immagine/:id", autenticaToken, autorizzaRuoli
     }
     //evento trovato
     try{
-        const [resultImmagine]=await pool.query(queryImmagine, [id, idEvento]);
+        const {rows:resultImmagine}=await pool.query(queryImmagine, [id, idEvento]);
         //immagine non trovata
         if(resultImmagine.length===0){
             return res.status(404).json({
@@ -602,9 +607,9 @@ router.delete("/api/evento/:codice/immagine/:id", autenticaToken, autorizzaRuoli
         //cancello immagine da cloudinary
         await cloudinary.uploader.destroy(publicId);
         //cancello immagine dal DB
-        const [resultCancellazione]=await pool.query(queryCancellazione, [id]);
+        const resultCancellazione=await pool.query(queryCancellazione, [id]);
         //cancellazione non avvenuta
-        if(resultCancellazione.affectedRows===0){
+        if(resultCancellazione.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Immagine non presente nel database."

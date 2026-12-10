@@ -5,7 +5,7 @@ const path=require('path');
 const pool=require('../config/db');
 const {cloudinary, upload, uploadToCloudinary}=require('../config/cloudinary');
 const {autenticaToken, autorizzaRuoli, autenticaTokenMorbido}=require('../middleware/auth');
-const {validaStringa, validaUrl, escapeHTML, costruisciFiltro, gestioneErroriUpload, createPublicLimiter}=require('express-mysql-cloudinary-kit');
+const {validaStringa, validaUrl, escapeHTML, costruisciFiltro, gestioneErroriUpload, createPublicLimiter}=require('express-pg-cloudinary-kit');
 const {costruisciNumeriPagine}=require('../utils/paginazioneListeHtml');
 const publicLimiter=createPublicLimiter();
 
@@ -17,10 +17,10 @@ router.get('/edizione.html', publicLimiter, async (req, res, next)=>{
         return next();//nessuna collocazione
     }
     //preparazione query
-    const query="SELECT id, titolo, autore, data_str, editore, descrizione, note FROM edizioni WHERE collocazione=?";
-    const queryImg="SELECT url_immagine FROM immagini_edizioni WHERE edizione_id=? ORDER BY id ASC LIMIT 1";//prendo l'immagine corrispondente con id minore (e prendo una sola immagine)
+    const query="SELECT id, titolo, autore, data_str, editore, descrizione, note FROM edizioni WHERE collocazione=$1";
+    const queryImg="SELECT url_immagine FROM immagini_edizioni WHERE edizione_id=$1 ORDER BY id ASC LIMIT 1";//prendo l'immagine corrispondente con id minore (e prendo una sola immagine)
     try{
-        const [result]=await pool.query(query, [collocazione]);
+        const {rows:result}=await pool.query(query, [collocazione]);
         //nessuna edizione trovata
         if(result.length===0){
             return res.status(404).sendFile(path.join(__dirname, '../../public/404.html'));
@@ -29,7 +29,7 @@ router.get('/edizione.html', publicLimiter, async (req, res, next)=>{
         //estraggo i dati
         const e=result[0];
         //query per l'immagine
-        const [resultImg]=await pool.query(queryImg, [e.id]);
+        const {rows:resultImg}=await pool.query(queryImg, [e.id]);
         let urlImmagine;
         if(resultImg.length===0){
             //nessuna immagine trovata
@@ -107,10 +107,10 @@ router.get('/lista_edizioni.html', publicLimiter, async (req, res, next)=>{
     }
     const inizio=(pagina-1)*righe;
     //preparazione query
-    const queryTotali="SELECT COUNT(*) AS totali FROM edizioni";
-    const queryContenuti="SELECT collocazione, titolo, autore FROM edizioni ORDER BY autore ASC, id ASC LIMIT ? OFFSET ?";
+    const queryTotali="SELECT COUNT(*)::int AS totali FROM edizioni";
+    const queryContenuti="SELECT collocazione, titolo, autore FROM edizioni ORDER BY autore ASC, id ASC LIMIT $1 OFFSET $2";
     try{
-        const [[{totali}]]=await pool.query(queryTotali, [righe, inizio]);
+        const {rows:[{totali}]}=await pool.query(queryTotali);
         const numeroPagine=Math.ceil(totali/righe);//parte intera superiore
         //nessuna edizione: pagina esistente ma vuota (gestita da frontend)
         if(totali<1 && pagina===1){
@@ -120,7 +120,7 @@ router.get('/lista_edizioni.html', publicLimiter, async (req, res, next)=>{
         if(pagina>numeroPagine){
             return res.status(404).sendFile(path.join(__dirname, '../../public/404.html'));
         }
-        const [contenuti]=await pool.query(queryContenuti, [righe, inizio]);
+        const {rows:contenuti}=await pool.query(queryContenuti, [righe, inizio]);
         //righe della tabella
         const tab="    ";
         const tab4=tab+tab+tab+tab;
@@ -181,30 +181,30 @@ router.post("/api/edizione", autenticaToken, autorizzaRuoli('superadmin', 'admin
     note=validaStringa(note);
     let publicIds=[];//id pubblici delle immagini caricate su cloudinary
     //preparazione query
-    const queryEdizione=`INSERT INTO edizioni (collocazione, link_rism, autore, titolo, data_str, editore, descrizione, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-    const queryImmagine=`INSERT INTO immagini_edizioni (edizione_id, url_immagine) VALUES (?, ?)`;
-    const connection=await pool.getConnection();
+    const queryEdizione=`INSERT INTO edizioni (collocazione, link_rism, autore, titolo, data_str, editore, descrizione, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`;
+    const queryImmagine=`INSERT INTO immagini_edizioni (edizione_id, url_immagine) VALUES ($1, $2)`;
+    const connection=await pool.connect();
     try{
-        await connection.beginTransaction();
-        const [result]=await connection.execute(queryEdizione, [collocazione, link_rism, autore, titolo, data_str, editore, descrizione, note, userId]);
+        await connection.query('BEGIN');
+        const result=await connection.query(queryEdizione, [collocazione, link_rism, autore, titolo, data_str, editore, descrizione, note, userId]);
         //edizione non inserita => lascio che vada nel catch
-        const edizioneId=result.insertId;//id dell'edizione inserita
+        const edizioneId=result.rows[0].id;//id dell'edizione inserita
         //caricamento immagini su cloudinary
         if(files && files.length>0){
             for(let i=0; i<files.length; i++){
                 const file=files[i];
                 const {imageUrl, publicId}=await uploadToCloudinary(file.buffer, "edizioni");
                 publicIds.push(publicId);
-                await connection.execute(queryImmagine, [edizioneId, imageUrl, i+1]);
+                await connection.query(queryImmagine, [edizioneId, imageUrl]);
             }
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         return res.status(201).json({
             success: true,
             message: "Contenuto salvato con successo!"
         });
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         try{
             if(publicIds.length>0){
                 for(let i=0; i<publicIds.length; i++){
@@ -216,7 +216,7 @@ router.post("/api/edizione", autenticaToken, autorizzaRuoli('superadmin', 'admin
             console.error("Errore durante la pulizia di Cloudinary: ", cloudinaryErr);
         }
         console.error("Errore nell'endpoint POST edizione: ", err);
-        if(err.code==='ER_DUP_ENTRY'){
+        if(err.code==='23505'){//23505: entry duplicata
             return res.status(400).json({
                 success: false,
                 message: "Errore: collocazione è già esistente." });
@@ -240,10 +240,10 @@ router.delete("/api/edizione/:collocazione", autenticaToken, autorizzaRuoli('sup
         });
     }
     //preparazione query
-    const queryImmagini="SELECT i.url_immagine FROM immagini_edizioni i JOIN edizioni e ON i.edizione_id=e.id WHERE e.collocazione=?";
-    const queryEdizioni="DELETE FROM edizioni WHERE collocazione=?";
+    const queryImmagini="SELECT i.url_immagine FROM immagini_edizioni i JOIN edizioni e ON i.edizione_id=e.id WHERE e.collocazione=$1";
+    const queryEdizioni="DELETE FROM edizioni WHERE collocazione=$1";
     try{
-        const [immagini]=await pool.query(queryImmagini, [collocazione]);
+        const {rows:immagini}=await pool.query(queryImmagini, [collocazione]);
         if(immagini.length>0){
             const publicIds=immagini.map(img=>{
                 //estraggo il public_id dall'url dell'immagine ('.../v12345/campione.jpg'=>'campione')
@@ -254,10 +254,10 @@ router.delete("/api/edizione/:collocazione", autenticaToken, autorizzaRuoli('sup
             await cloudinary.api.delete_resources(publicIds);
         }
         //cancello il contenuto dal DB
-        const [result]=await pool.query(queryEdizioni, [collocazione]);
+        const result=await pool.query(queryEdizioni, [collocazione]);
         //le immagini si cancellano a cascata
         //cancellazione non avvenuta
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Edizione non presente nel database."
@@ -283,7 +283,7 @@ router.get("/api/edizioni", publicLimiter, async (req, res)=>{
     const limite=parseInt(limit, 10) || 5;//converto in intero base 10, oppure assegno 5
     const inizio=parseInt(offset, 10) || 0;//converto in intero base 10, oppure assegno 0
     //query per contare le righe che avrà la tabella
-    let queryTotali="SELECT COUNT(*) AS totali FROM edizioni e";
+    let queryTotali="SELECT COUNT(*)::int AS totali FROM edizioni e";
     //query per estrarre contenuti e url dell'immagine, uso left join per estrarre anche edizioni senza immagini
     let queryContenuti=`SELECT e.id, e.collocazione, e.titolo, e.autore, i.url_immagine FROM edizioni e LEFT JOIN immagini_edizioni i ON i.id=(SELECT MIN(i2.id) FROM immagini_edizioni i2 WHERE i2.edizione_id=e.id)`;
     let paramsContenuti=[];
@@ -295,12 +295,13 @@ router.get("/api/edizioni", publicLimiter, async (req, res)=>{
     paramsTotali.push(...parametri);//...<=>spread operator: parametri è un array e con "..." davanti vengono passati gli elementi che contiene separatamente
     paramsContenuti.push(...parametri);//...<=>spread operator: parametri è un array e con "..." davanti vengono passati gli elementi che contiene separatamente
     //gestione ordinamento
-    queryContenuti+=" ORDER BY e.autore ASC, e.id ASC LIMIT ? OFFSET ?";//spazio all'inizio
+    const n=parametri.length;
+    queryContenuti+=` ORDER BY e.autore ASC, e.id ASC LIMIT $${n+1} OFFSET $${n+2}`;//spazio all'inizio
     paramsContenuti.push(limite, inizio);
     try{
-        const [risultatoTotale]=await pool.query(queryTotali, paramsTotali);
+        const {rows:risultatoTotale}=await pool.query(queryTotali, paramsTotali);
         const totali=risultatoTotale[0].totali;
-        const [righe]=await pool.query(queryContenuti, paramsContenuti);
+        const {rows:righe}=await pool.query(queryContenuti, paramsContenuti);
         return res.json({
             success: true,
             contenuti: righe,
@@ -330,10 +331,10 @@ router.get("/api/edizione/:collocazione", publicLimiter, autenticaTokenMorbido('
     if(req.addetto){
         campiSelect+=", collocazione";
     }
-    const queryContenuti=`SELECT ${campiSelect} FROM edizioni WHERE collocazione=?`;
-    const queryImmagini="SELECT url_immagine FROM immagini_edizioni WHERE edizione_id=? ORDER BY id ASC";
+    const queryContenuti=`SELECT ${campiSelect} FROM edizioni WHERE collocazione=$1`;
+    const queryImmagini="SELECT url_immagine FROM immagini_edizioni WHERE edizione_id=$1 ORDER BY id ASC";
     try{
-        const [edizioneRisultato]=await pool.query(queryContenuti, [collocazione]);
+        const {rows:edizioneRisultato}=await pool.query(queryContenuti, [collocazione]);
         //risorsa non trovata
         if(edizioneRisultato.length===0){
             return res.status(404).json({
@@ -343,7 +344,7 @@ router.get("/api/edizione/:collocazione", publicLimiter, autenticaTokenMorbido('
         }
         const content=edizioneRisultato[0];
         //recupero le immagini della risorsa
-        const [immaginiRisultato]=await pool.query(queryImmagini, [content.id]);
+        const {rows:immaginiRisultato}=await pool.query(queryImmagini, [content.id]);
         const listaUrlImmagini=immaginiRisultato.map(riga=>riga.url_immagine);
         return res.json({
             success: true,
@@ -387,11 +388,11 @@ router.put("/api/edizione/:collocazione", autenticaToken, autorizzaRuoli('supera
     descrizione=validaStringa(descrizione);
     note=validaStringa(note);
     //preparazione query
-    const query="UPDATE edizioni SET link_rism=?, autore=?, titolo=?, data_str=?, editore=?, descrizione=?, note=?, updated_by=? WHERE collocazione=?";
+    const query="UPDATE edizioni SET link_rism=$1, autore=$2, titolo=$3, data_str=$4, editore=$5, descrizione=$6, note=$7, updated_by=$8 WHERE collocazione=$9";
     try{
-        const [result]=await pool.query(query, [link_rism, autore, titolo, data_str, editore, descrizione, note, userId, collocazione]);
+        const result=await pool.query(query, [link_rism, autore, titolo, data_str, editore, descrizione, note, userId, collocazione]);
         //aggiornamento non avvenuto
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Contenuto non trovato."
@@ -416,7 +417,7 @@ router.patch("/api/edizioni", autenticaToken, autorizzaRuoli('superadmin', 'admi
     const userId=req.utente.id;//id dell'utente che sta facendo la correzione
     //preparazione query
     const querySelect="SELECT collocazione, descrizione, note FROM edizioni";
-    const queryUpdate="UPDATE edizioni SET descrizione=?, note=?, updated_by=? WHERE collocazione=?";
+    const queryUpdate="UPDATE edizioni SET descrizione=$1, note=$2, updated_by=$3 WHERE collocazione=$4";
     let modificati=[];//array per salvare collocazioni delle edizioni corrette
     
     //funzione di correzione testi (descrizione e note)
@@ -431,10 +432,10 @@ router.patch("/api/edizioni", autenticaToken, autorizzaRuoli('superadmin', 'admi
         return testoPulito;
     };
 
-    const connection=await pool.getConnection();
+    const connection=await pool.connect();
     try{
-        await connection.beginTransaction();
-        const [edizioni]=await connection.execute(querySelect);
+        await connection.query('BEGIN');
+        const {rows:edizioni}=await connection.query(querySelect);
         //ciclo di correzione
         for(const edizione of edizioni){
             //correzione "descrizione" e "note"
@@ -442,12 +443,12 @@ router.patch("/api/edizioni", autenticaToken, autorizzaRuoli('superadmin', 'admi
             const noteCorrette=correggiTesto(edizione.note);
             if(descrizioneCorretta!==edizione.descrizione || noteCorrette!==edizione.note){
                 //aggiorno edizione
-                await connection.execute(queryUpdate, [descrizioneCorretta, noteCorrette, userId, edizione.collocazione]);
+                await connection.query(queryUpdate, [descrizioneCorretta, noteCorrette, userId, edizione.collocazione]);
                 //annoto la collocazione dell'edizione modificata
                 modificati.push(edizione.collocazione);
             }
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         if(modificati.length===0){
             return res.status(200).json({
                 success: true,
@@ -461,7 +462,7 @@ router.patch("/api/edizioni", autenticaToken, autorizzaRuoli('superadmin', 'admi
             });
         }
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         console.error("Errore nell'endpoint PATCH edizioni: ", err);
         return res.status(500).json({
             success: false,
@@ -484,10 +485,10 @@ router.get("/api/edizione/:collocazione/immagini", autenticaToken, autorizzaRuol
         });
     }
     //preparazione query
-    const queryEdizione="SELECT id FROM edizioni WHERE collocazione=?";
-    const queryImmagini="SELECT id, url_immagine FROM immagini_edizioni WHERE edizione_id=? ORDER BY id";
+    const queryEdizione="SELECT id FROM edizioni WHERE collocazione=$1";
+    const queryImmagini="SELECT id, url_immagine FROM immagini_edizioni WHERE edizione_id=$1 ORDER BY id";
     try{
-        const [resultEdizione]=await pool.query(queryEdizione, [collocazione]);
+        const {rows:resultEdizione}=await pool.query(queryEdizione, [collocazione]);
         //edizione non trovata
         if(resultEdizione.length===0){
             return res.status(404).json({
@@ -497,7 +498,7 @@ router.get("/api/edizione/:collocazione/immagini", autenticaToken, autorizzaRuol
         }
         //edizione trovata
         const id=resultEdizione[0].id;//estraggo l'id dell'edizione
-        const [resultImmagini]=await pool.query(queryImmagini, [id]);
+        const {rows:resultImmagini}=await pool.query(queryImmagini, [id]);
         //immagini trovate (vale anche se sono 0)
         return res.json({
             success: true,
@@ -531,11 +532,11 @@ router.post("/api/edizione/:collocazione/immagine", autenticaToken, autorizzaRuo
         });//400: bd request
     }
     //preparazione query
-    const queryImmagini="INSERT INTO immagini_edizioni (edizione_id, url_immagine) VALUES(?, ?)";
-    const queryEdizione="SELECT id FROM edizioni WHERE collocazione=?";
+    const queryImmagini="INSERT INTO immagini_edizioni (edizione_id, url_immagine) VALUES($1, $2)";
+    const queryEdizione="SELECT id FROM edizioni WHERE collocazione=$1";
     let id=null;
     try{
-        const [resultEdizione]=await pool.query(queryEdizione, [collocazione]);
+        const {rows:resultEdizione}=await pool.query(queryEdizione, [collocazione]);
         //edizione non trovata
         if(resultEdizione.length===0){
             return res.status(404).json({
@@ -583,25 +584,25 @@ router.post("/api/edizione/:collocazione/immagine", autenticaToken, autorizzaRuo
         }
     }
     //se ho più immagini => uso connection
-    const connection=await pool.getConnection();
+    const connection=await pool.connect();
     let publicIds=[];//id pubblici delle immagini caricate su cloudinary
     try{
-        await connection.beginTransaction();
+        await connection.query('BEGIN');
         //caricamento delle immagini su cloudinary
         for(let i=0; i<files.length; i++){
             const file=files[i];
             const {imageUrl, publicId}=await uploadToCloudinary(file.buffer, "edizioni");
             publicIds.push(publicId);
             //query inserimento immagine
-            await connection.execute(queryImmagini, [id, imageUrl]);
+            await connection.query(queryImmagini, [id, imageUrl]);
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         return res.json({
             success: true,
             message: "Immagini inserite con successo!"
         });
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         try{
             if(publicIds.length>0){
                 for(let i=0; i<publicIds.length; i++){
@@ -639,12 +640,12 @@ router.delete("/api/edizione/:collocazione/immagine/:id", autenticaToken, autori
         });//400: bad request
     }
     //preparazione query
-    const queryEdizione="SELECT id FROM edizioni WHERE collocazione=?";
+    const queryEdizione="SELECT id FROM edizioni WHERE collocazione=$1";
     let idEdizione=null;
-    const queryImmagine="SELECT url_immagine FROM immagini_edizioni WHERE id=? AND edizione_id=?";
-    const queryCancellazione="DELETE FROM immagini_edizioni WHERE id=?";
+    const queryImmagine="SELECT url_immagine FROM immagini_edizioni WHERE id=$1 AND edizione_id=$2";
+    const queryCancellazione="DELETE FROM immagini_edizioni WHERE id=$1";
     try{
-        const [resultEdizione]=await pool.query(queryEdizione, [collocazione]);
+        const {rows:resultEdizione}=await pool.query(queryEdizione, [collocazione]);
         //edizione non trovata
         if(resultEdizione.length===0){
             return res.status(404).json({
@@ -662,7 +663,7 @@ router.delete("/api/edizione/:collocazione/immagine/:id", autenticaToken, autori
     }
     //edizione trovata
     try{
-        const [resultImmagine]=await pool.query(queryImmagine, [id, idEdizione]);
+        const {rows:resultImmagine}=await pool.query(queryImmagine, [id, idEdizione]);
         //immagine non trovata
         if(resultImmagine.length===0){
             return res.status(404).json({
@@ -677,9 +678,9 @@ router.delete("/api/edizione/:collocazione/immagine/:id", autenticaToken, autori
         //cancello immagine da cloudinary
         await cloudinary.uploader.destroy(publicId);
         //cancello immagine dal DB
-        const [resultCancellazione]=await pool.query(queryCancellazione, [id]);
+        const resultCancellazione=await pool.query(queryCancellazione, [id]);
         //cancellazione non avvenuta
-        if(resultCancellazione.affectedRows===0){
+        if(resultCancellazione.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Immagine non presente nel database."

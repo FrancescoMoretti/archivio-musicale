@@ -3,7 +3,7 @@ const router=express.Router();
 const bcrypt=require('bcryptjs');
 const pool=require('../config/db');
 const {autenticaToken, autorizzaRuoli}=require('../middleware/auth');
-const {validaPassword, hashPassword}=require('express-mysql-cloudinary-kit');
+const {validaPassword, hashPassword}=require('express-pg-cloudinary-kit');
 
 //endpoint per creazione utenti
 router.post("/api/utente", autenticaToken, autorizzaRuoli('superadmin', 'admin'), async (req, res)=>{
@@ -34,7 +34,7 @@ router.post("/api/utente", autenticaToken, autorizzaRuoli('superadmin', 'admin')
     }
     try{
         //controllo se la mail esiste già
-        const [esistente]=await pool.query("SELECT id FROM utenti WHERE email=?", [email]);
+        const {rows: esistente}=await pool.query("SELECT id FROM utenti WHERE email=$1", [email]);
         if(esistente.length>0){
             return res.status(400).json({
                 success: false,
@@ -44,9 +44,9 @@ router.post("/api/utente", autenticaToken, autorizzaRuoli('superadmin', 'admin')
         //hash della password
         const hashPsw=await hashPassword(password);
         //inserisco l'utente nel db
-        const [risultato]=await pool.query("INSERT INTO utenti (email, password, nome, ruolo, created_by) VALUES (?, ?, ?, ?, ?)", [email, hashPsw, nome, ruolo, userId]);
+        const risultato=await pool.query("INSERT INTO utenti (email, password, nome, ruolo, created_by) VALUES ($1, $2, $3, $4, $5)", [email, hashPsw, nome, ruolo, userId]);
         //utente non inserito
-        if(risultato.affectedRows!==1){
+        if(risultato.rowCount!==1){
             return res.status(500).json({
                 success: false,
                 message: "Impossibile aggiungere l'utente."
@@ -68,15 +68,20 @@ router.post("/api/utente", autenticaToken, autorizzaRuoli('superadmin', 'admin')
 
 //endpoint per lista degli utenti
 router.get("/api/utenti", autenticaToken, autorizzaRuoli('superadmin', 'admin'), async (req, res)=>{
-    let query=`SELECT u.id, u.email, u.nome, u.ruolo, u.created_at, c.email AS email_creatore, u.tentativi_falliti, COALESCE(u.bloccato_fino, '/') AS bloccato_fino, u.blocchi_consecutivi FROM utenti u LEFT JOIN utenti c ON u.created_by=c.id`;
+    let query=`SELECT u.id, u.email, u.nome, u.ruolo, u.created_at, c.email AS email_creatore, u.tentativi_falliti, u.bloccato_fino, u.blocchi_consecutivi FROM utenti u LEFT JOIN utenti c ON u.created_by=c.id`;
     try{
-        const [rows]=await pool.query(query);
+        const {rows}=await pool.query(query);
         if(rows.length===0){
             return res.status(404).json({
                 success: false,
                 message: "Nessun utente trovato."
             });
         }
+        rows.forEach(r=>{
+            if(!r.bloccato_fino){
+                r.bloccato_fino='/';
+            }
+        });
         return res.json({
             success: true,
             utenti: rows,
@@ -113,7 +118,7 @@ router.delete("/api/utente/:id", autenticaToken, autorizzaRuoli('superadmin', 'a
     }
     try{
         //recupero il ruolo dell'utente che si vuole eliminare
-        const [rows]=await pool.query("SELECT ruolo FROM utenti WHERE id=?", [id]);
+        const {rows}=await pool.query("SELECT ruolo FROM utenti WHERE id=$1", [id]);
         //non ho recuperato il ruolo
         if(rows.length===0){
             return res.status(404).json({
@@ -140,9 +145,9 @@ router.delete("/api/utente/:id", autenticaToken, autorizzaRuoli('superadmin', 'a
         }
         if(cancellazionePermessa){
             //cancello l'utente
-            const [risultato]=await pool.query("DELETE FROM utenti WHERE id=?", [id]);
+            const risultato=await pool.query("DELETE FROM utenti WHERE id=$1", [id]);
             //cancellazione non avvenuta
-            if(risultato.affectedRows===0){
+            if(risultato.rowCount===0){
                 return res.status(404).json({
                     success: false,
                     message: "Impossibile eliminare l'utente."
@@ -187,7 +192,7 @@ router.patch("/api/utente/password", autenticaToken, async (req, res)=>{
     }
     try{
         //recupero vecchia password
-        const [rows]=await pool.query("SELECT password FROM utenti WHERE id=?", [userId]);
+        const {rows}=await pool.query("SELECT password FROM utenti WHERE id=$1", [userId]);
         if(rows.length===0){
             return res.status(404).json({
                 success: false,
@@ -219,9 +224,9 @@ router.patch("/api/utente/password", autenticaToken, async (req, res)=>{
         //genero l'hash della nuova password
         const hashPsw=await hashPassword(newPsw);
         //salvo l'hash della nuova password
-        const [risultato]=await pool.query("UPDATE utenti SET password=?, psw_cambiata=1 WHERE id=?", [hashPsw, userId]);
+        const risultato=await pool.query("UPDATE utenti SET password=$1, psw_cambiata=TRUE WHERE id=$2", [hashPsw, userId]);
         //password non aggiornata
-        if(risultato.affectedRows!==1){
+        if(risultato.rowCount!==1){
             return res.status(500).json({
                 success: false,
                 message: "Impossibile aggiornare la password."

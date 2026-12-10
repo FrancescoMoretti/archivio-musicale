@@ -1,5 +1,5 @@
 require('dotenv').config();
-const {createCloudinary}=require('express-mysql-cloudinary-kit');
+const {createCloudinary}=require('express-pg-cloudinary-kit');
 
 const {cloudinary, upload, uploadToCloudinary}=createCloudinary({
     cloudName: process.env.CLOUDINARY_CLOUD_NAME,
