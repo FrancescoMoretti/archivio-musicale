@@ -17,7 +17,7 @@ router.get('/edizione.html', publicLimiter, async (req, res, next)=>{
         return next();//nessuna collocazione
     }
     //preparazione query
-    const query="SELECT id, titolo, autore, data_str, editore, descrizione, note FROM edizioni WHERE collocazione=$1";
+    const query="SELECT id, titolo, autore, link_rism, data_str, editore, descrizione, note FROM edizioni WHERE collocazione=$1";
     const queryImg="SELECT url_immagine FROM immagini_edizioni WHERE edizione_id=$1 ORDER BY id ASC LIMIT 1";//prendo l'immagine corrispondente con id minore (e prendo una sola immagine)
     try{
         const {rows:result}=await pool.query(query, [collocazione]);
@@ -67,7 +67,7 @@ router.get('/edizione.html', publicLimiter, async (req, res, next)=>{
         const r5=tab+tab+tab+tab+tab;
         let scheda="";
         if(e.link_rism && (e.link_rism.startsWith("http://") || e.link_rism.startsWith("https://"))){
-            scheda+=`${r5}<li><span><a href="${escapeHTML(e.link_rism)}" target="_blank" rel="noopener noreferrer">Link RISM<a/></span></li>\n`;
+            scheda+=`${r5}<li><span><a href="${escapeHTML(e.link_rism)}" target="_blank" rel="noopener noreferrer">Link RISM</a></span></li>\n`;
         }else{
             scheda+=`\n`;
         }
