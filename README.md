@@ -19,7 +19,7 @@ Applicazione web full-stack per la digitalizzazione e la consultazione pubblica 
 
 Il sito espone al pubblico il catalogo dell'Archivio musicale Luca Moretti (edizioni/manoscritti, stampe, eventi) e offre un'area riservata dove operatori autorizzati (editor, admin, superadmin) possono inserire, modificare e cancellare i contenuti, gestire gli utenti e monitorare le modifiche apportate ai contenuti.
 
-Il server applicativo è ospitato su **Render** (Francoforte, UE); i dati testuali sono conservati in un database MySQL ospitato su **Aiven** (Amsterdam, UE), mentre le immagini sono gestite tramite **Cloudinary**.
+Il server applicativo è ospitato su **Render** (Francoforte, UE); i dati testuali sono conservati in un database PostgreSQL ospitato su **Aiven** (Amsterdam, UE), mentre le immagini sono gestite tramite **Cloudinary**.
 
 ## Stack tecnologico
 
@@ -28,7 +28,7 @@ Il server applicativo è ospitato su **Render** (Francoforte, UE); i dati testua
 - JWT (`jsonwebtoken`) per l'autenticazione via cookie `httpOnly`
 - `bcryptjs` per verifica delle password in fase di login
 - `dotenv` per la configurazione
-- Moduli comuni (pool MySQL su Aiven, config Cloudinary/multer, validazione escaping HTML, hashing delle password in fase di salvataggio, rate limiting e slider di immagini) sono estratti dalla libreria: ['express-pg-cloudinary-kit'](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit)
+- Moduli comuni (pool PostgreSQL su Aiven, config Cloudinary/multer, validazione escaping HTML, hashing delle password in fase di salvataggio, rate limiting e slider di immagini) sono estratti dalla libreria: ['express-pg-cloudinary-kit'](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit)
 
 **Frontend**
 - HTML, CSS, JavaScript vanilla
@@ -92,7 +92,7 @@ flowchart LR
 │   ├── schema.sql                      # definizione delle tabelle
 ├── src/
 │   ├── config
-│   │   ├── db.js                       # crea pool MySQL (Aiven, SSL)
+│   │   ├── db.js                       # crea pool PosgreSQL (Aiven, SSL)
 │   │   └── cloudinary.js               # configura Cloudinary + multer
 │   ├── middleware/
 │   │   └── auth.js                     # autenticazione JWT, accesso per ruolo
