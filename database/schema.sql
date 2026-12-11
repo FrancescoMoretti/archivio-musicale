@@ -112,14 +112,17 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_edizioni_updated_at
 BEFORE UPDATE ON edizioni
 FOR EACH ROW
+WHEN (OLD.* IS DISTINCT FROM NEW.*)
 EXECUTE FUNCTION aggiorna_updated_at();
 
 CREATE TRIGGER trg_stampe_updated_at
 BEFORE UPDATE ON stampe
 FOR EACH ROW
+WHEN (OLD.* IS DISTINCT FROM NEW.*)
 EXECUTE FUNCTION aggiorna_updated_at();
 
 CREATE TRIGGER trg_eventi_updated_at
 BEFORE UPDATE ON eventi
 FOR EACH ROW
+WHEN (OLD.* IS DISTINCT FROM NEW.*)
 EXECUTE FUNCTION aggiorna_updated_at();
