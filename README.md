@@ -13,6 +13,7 @@ Applicazione web full-stack per la digitalizzazione e la consultazione pubblica 
 - [Funzionalità](#funzionalità)
 - [API](#api)
 - [Sicurezza](#sicurezza)
+- [Font e icone](#font-e-icone)
 - [Licenza](#licenza)
 
 ## Panoramica
@@ -205,6 +206,10 @@ Il progetto adotta le seguenti misure, introdotte e verificate iterativamente du
 - **Autorizzazione granulare per ruolo** su ogni endpoint sensibile, con una variante "morbida" per esporre/nascondere campi (es. collocazione) in base al ruolo di chi consulta;
 - **Header anti-cache** sulle risposte autenticate, per evitare che pagine riservate restino accessibili dalla cache del browser dopo il logout;
 - **Content Security Policy** (via Helmet), che limita script, stili e immagini alle sole origini attese, come ulteriore barriera in caso di XSS;
+
+## Font e icone
+
+Font (EB Garamond, Ubuntu) e icone (Material Symbols) sono serviti localmente da `public/stile/fonts/`, senza richieste a servizi esterni. I file `.woff2` sono stati convertiti dai caratteri originali e ridotti ai soli caratteri latini. Licenze: SIL OFL 1.1, Ubuntu Font Licence 1.0 e Apache 2.0, con i relativi testi nella stessa cartella.
 
 ## Licenza
 
