@@ -61,6 +61,8 @@ app.use(eventiRoutes);
 const homeRoutes=require('./src/routes/homeRoutes');
 app.use(homeRoutes);
 
+//tiene font in cache per un mese
+app.use('/stile/fonts', express.static('public/stile/fonts', {maxAge: '30d'}));
 //serve i file statici dalla cartella public
 app.use(express.static('public'));
 
